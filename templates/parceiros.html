@@ -18,7 +18,7 @@
 <h2 style="margin-top:24px">{{ atual.nome }}</h2>
 <div class="indicadores"><div class="indicador"><strong>{{ vendas|length }}</strong> vendas</div><div class="indicador">Total vendido <strong>{{ reais(total) }}</strong></div><div class="indicador">Comissão <strong>{{ reais(comissao) }}</strong></div></div>
 </section>
-<section class="card"><h2>Registrar venda indicada</h2><p>Informe os valores finais da venda. Serviços geram 5% de comissão e produtos geram 3%.</p>
+<section class="card"><h2>Registrar venda indicada</h2><p>Informe os valores finais da venda. A comissão é de 3% sobre o valor total da venda, incluindo produtos e serviços.</p>
 <form method="post" class="grade"><input type="hidden" name="csrf_token" value="{{ token }}"><input type="hidden" name="acao" value="venda"><input type="hidden" name="parceiro" value="{{ atual.id }}">
 <label>Número da venda ou O.S.<input name="referencia" required maxlength="64"></label><label>Data da venda<input type="date" name="dia" value="{{ hoje }}" max="{{ hoje }}" required></label>
 <label>Serviços (R$)<input name="servicos" inputmode="decimal" placeholder="0,00"></label><label>Produtos (R$)<input name="produtos" inputmode="decimal" placeholder="0,00"></label><button>Registrar venda</button></form></section>

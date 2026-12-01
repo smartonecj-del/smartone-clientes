@@ -31,6 +31,8 @@ def preparar(conn):
         referencia VARCHAR(64) PRIMARY KEY, parceiro BIGINT NOT NULL REFERENCES smartone_parceiros(id),
         dia DATE NOT NULL, servicos NUMERIC(12,2) NOT NULL CHECK(servicos >= 0),
         produtos NUMERIC(12,2) NOT NULL CHECK(produtos >= 0), CHECK(servicos + produtos > 0))""")
+    conn.execute("""ALTER TABLE smartone_indicacoes ADD COLUMN IF NOT EXISTS
+        taxa_servicos NUMERIC(4,3) NOT NULL DEFAULT 0.05""")
 
 
 def valor(texto):
@@ -46,12 +48,12 @@ def reais(n):
 
 def resumo(cur, parceiro, inicio):
     fim = (inicio.replace(day=28) + timedelta(days=4)).replace(day=1)
-    cur.execute("""SELECT referencia, dia, servicos, produtos FROM smartone_indicacoes
+    cur.execute("""SELECT referencia, dia, servicos, produtos, taxa_servicos FROM smartone_indicacoes
         WHERE parceiro=%s AND dia >= %s AND dia < %s ORDER BY dia, referencia""", (parceiro, inicio, fim))
     linhas = cur.fetchall()
     for v in linhas:
         v["total"] = v["servicos"] + v["produtos"]
-        v["comissao"] = (v["servicos"] * Decimal(".05") + v["produtos"] * Decimal(".03")).quantize(
+        v["comissao"] = (v["servicos"] * v["taxa_servicos"] + v["produtos"] * Decimal(".03")).quantize(
             Decimal(".01"), rounding=ROUND_HALF_UP)
     return linhas, sum(v["total"] for v in linhas), sum(v["comissao"] for v in linhas)
 
@@ -64,7 +66,7 @@ def pdf(nome, mes, vendas, total, comissao):
              Paragraph(escape(nome) + " · " + mes.strftime("%m/%Y"), estilo["Heading2"]),
              Paragraph(f"{len(vendas)} venda(s) · Total vendido: {reais(total)}", estilo["Normal"]),
              Paragraph("Comissão apurada: " + reais(comissao), estilo["Heading3"]),
-             Paragraph("5% sobre serviços e 3% sobre produtos.", estilo["Normal"]), Spacer(1, 15)]
+             Paragraph("Novos registros: 3% sobre produtos e serviços. Registros anteriores mantêm a taxa vigente no cadastro.", estilo["Normal"]), Spacer(1, 15)]
     dados = [["Data", "Venda", "Total vendido", "Serviços", "Produtos", "Comissão"]]
     for v in vendas:
         dados.append([v["dia"].strftime("%d/%m/%Y"), Paragraph(escape(v["referencia"]), estilo["Normal"]),
@@ -114,8 +116,8 @@ def registrar_parceiros(app, token, validar):
                             raise ValueError("Informe a data da venda.") from None
                         if not ref or len(ref) > 64 or dia > hoje or dia.year < 1900 or serv + prod == 0:
                             raise ValueError("Confira a referência, a data e os valores da venda.")
-                        cur.execute("""INSERT INTO smartone_indicacoes(referencia,parceiro,dia,servicos,produtos)
-                            VALUES (%s,%s,%s,%s,%s)""", (ref, pid, dia, serv, prod))
+                        cur.execute("""INSERT INTO smartone_indicacoes(referencia,parceiro,dia,servicos,produtos,taxa_servicos)
+                            VALUES (%s,%s,%s,%s,%s,0.03)""", (ref, pid, dia, serv, prod))
                         mes = dia.replace(day=1)
                     else:
                         abort(400)
