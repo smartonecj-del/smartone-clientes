@@ -11,8 +11,26 @@
 <form method="post" class="barra"><input type="hidden" name="csrf_token" value="{{ token }}"><input type="hidden" name="acao" value="cadastrar">
 <label>Nome<input name="nome" maxlength="100" required></label><label>Contato (opcional)<input name="contato" maxlength="80"></label><button>Cadastrar</button></form></details>
 </section>
-{% if atual %}
 <section class="card">
+<h2>Parceiros cadastrados ({{ lista|length }})</h2>
+{% if lista %}
+<table style="min-width:0; overflow-wrap:anywhere">
+<thead><tr><th scope="col">Nome</th><th scope="col">Contato</th></tr></thead>
+<tbody>
+{% for p in lista %}
+<tr>
+<td><a href="{{ url_for('parceiros', parceiro=p.id, mes=mes, _anchor='resumo') }}">{{ p.nome }}</a></td>
+<td>{{ p.contato or 'Não informado' }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>Nenhum parceiro cadastrado.</p>
+{% endif %}
+</section>
+{% if atual %}
+<section class="card" id="resumo">
 <form class="barra"><label>Parceiro<select name="parceiro">{% for p in lista %}<option value="{{ p.id }}" {% if p.id==atual.id %}selected{% endif %}>{{ p.nome }}{% if p.contato %} · {{ p.contato }}{% endif %}</option>{% endfor %}</select></label>
 <label>Mês<input type="month" name="mes" value="{{ mes }}" required></label><button>Consultar</button></form>
 <h2 style="margin-top:24px">{{ atual.nome }}</h2>
