@@ -451,7 +451,11 @@ def consumidor_da_venda(venda):
 
 
 def nome_para_vinculo(valor):
-    texto = unicodedata.normalize("NFKD", str(valor or "").casefold())
+    texto = str(valor or "").strip()
+    partes = re.fullmatch(r"(.+?)\s*[-–—]\s*([+()0-9 .-]+)", texto)
+    if partes and telefone_normalizado(partes.group(2)):
+        texto = partes.group(1)
+    texto = unicodedata.normalize("NFKD", texto.casefold())
     nome = " ".join("".join(c for c in texto if not unicodedata.combining(c)).split())
     genericos = {"consumidor", "consumidor final", "cliente", "cliente final", "balcao",
                  "cliente balcao", "consumidor balcao", "venda balcao", "sem nome",
@@ -570,40 +574,51 @@ def gerar_base_clientes():
             cliente_id = raiz(cliente_id) if cliente_id in clientes_por_id else None
         pendentes.append((venda, data_venda, cliente_id))
 
-    # Um cadastro sem telefone pode ser uma segunda ficha da mesma pessoa.
-    redirecionados = {}
-    for cid, cadastro in list(consolidados.items()):
-        nome = nome_para_vinculo(cadastro.get("nome"))
-        candidatos = nomes_com_contato.get(nome, set())
-        if len(candidatos) == 1 and cid not in candidatos and len(nomes_cadastrados[nome] - candidatos) == 1:
-            destino = next(iter(candidatos))
-            grupo = consolidados.get(destino) or consumidores_avulsos[destino]
-            grupo["ids_agrupados"].extend(cadastro["ids_agrupados"])
-            redirecionados[cid] = destino
-            del consolidados[cid]
+    grupos = {**consolidados, **consumidores_avulsos}
+    for cid in grupos:
+        pais.setdefault(cid, cid)
 
-    for posicao, (venda, data_venda, cliente_id) in enumerate(pendentes):
-        cliente_id = redirecionados.get(cliente_id, cliente_id)
+    def prioridade(cid):
+        grupo = grupos[cid]
+        return (cid not in consolidados, not (grupo.get("celular") or grupo.get("telefone")), cid)
+
+    por_nome = {}
+    for nome in nomes_cadastrados.keys() | nomes_com_contato.keys():
+        candidatos = nomes_cadastrados[nome] | nomes_com_contato[nome]
+        raizes = {raiz(cid) for cid in candidatos}
+        destino = min(raizes, key=prioridade)
+        for cid in raizes:
+            pais[cid] = destino
+        por_nome[nome] = destino
+
+    for cid, cadastro in grupos.items():
+        destino = raiz(cid)
+        if destino == cid:
+            continue
+        grupo = grupos[destino]
+        grupo["ids_agrupados"].extend([cid, *cadastro["ids_agrupados"]])
+        for campo in ("celular", "telefone", "email", "data_nascimento", "enderecos"):
+            if not grupo.get(campo) and cadastro.get(campo):
+                grupo[campo] = cadastro[campo]
+        consolidados.pop(cid, None)
+        consumidores_avulsos.pop(cid, None)
+
+    for nome, cid in por_nome.items():
+        grupo = grupos[raiz(cid)]
+        grupo["ids_agrupados"].append("nome-" + sha256(nome.encode("utf-8")).hexdigest())
+    for grupo in grupos.values():
+        grupo["ids_agrupados"] = list(dict.fromkeys(grupo["ids_agrupados"]))
+
+    for venda, data_venda, cliente_id in pendentes:
+        if cliente_id is not None:
+            cliente_id = raiz(cliente_id)
         nome_venda = str(venda.get("nome_cliente") or "").strip()
         nome = nome_para_vinculo(nome_venda)
-        if nome and (cliente_id is None or not nome_para_vinculo(
-                (consolidados.get(cliente_id) or consumidores_avulsos.get(cliente_id, {})).get("nome"))):
-            candidatos = nomes_com_contato.get(nome, set()) | {
-                redirecionados.get(cid, cid) for cid in nomes_cadastrados.get(nome, ())
-            }
-            if len(candidatos) == 1:
-                cliente_id = next(iter(candidatos))
-                grupo = consolidados.get(cliente_id) or consumidores_avulsos[cliente_id]
-                alias = "nome-" + sha256(nome.encode("utf-8")).hexdigest()
-                if alias not in grupo["ids_agrupados"]:
-                    grupo["ids_agrupados"].append(alias)
+        if nome and (cliente_id is None or not nome_para_vinculo(grupos[cliente_id].get("nome"))):
+            if nome in por_nome:
+                cliente_id = raiz(por_nome[nome])
             else:
-                # Homônimos com contatos diferentes: manter a venda sem atribuição a esses contatos.
-                chave = nome
-                if candidatos:
-                    referencia = venda.get("id") or f"{data_venda}-{posicao}"
-                    chave = f"{nome}|venda|{referencia}"
-                cliente_id = "nome-" + sha256(chave.encode("utf-8")).hexdigest()
+                cliente_id = "nome-" + sha256(nome.encode("utf-8")).hexdigest()
                 consumidores_avulsos.setdefault(cliente_id, {
                     "nome": nome_venda, "id": cliente_id, "celular": "",
                     "origem": "Identificado pelo nome na venda", "ids_agrupados": []

@@ -20,13 +20,13 @@ r=run(clientes,vendas)
 assert len(r)==1 and r[0]['compras']==5 and r[0]['total_gasto']==500,r
 assert set(r[0]['ids_agrupados']) >= {'1','2'}
 r=run([],vendas[:2]);assert len(r)==1 and r[0]['compras']==2
-r=run([], [venda(1,'Maria - 38999999999'),venda(2,'Maria - 38988888888')]);assert len(r)==2
+r=run([], [venda(1,'Maria - 38999999999'),venda(2,'Maria - 38988888888')]);assert len(r)==1 and r[0]["compras"]==2
 r=run([], [venda(1,'Maria')]);assert len(r)==1 and r[0]['compras']==1
 for vs in ([venda(1,'JOSÉ Silva'), venda(2,'José Silva - 38999999999')],
            [venda(2,'José Silva - 38999999999'), venda(1,'JOSÉ Silva')]):
  r=run([],vs);assert len(r)==1 and r[0]['compras']==2 and r[0]['total_gasto']==200
 r=run([], [venda(1,'Maria'),venda(2,'Maria - 38999999999'),venda(3,'Maria - 38988888888')])
-assert len(r)==3 and all(c['compras']==1 for c in r)
+assert len(r)==1 and r[0]['compras']==3
 r=run([dict(id='1',nome='José Silva'),dict(id='2',nome='Jose Silva',telefone='38999999999')],
       [venda(1,cid='1'),venda(2,cid='2'),venda(3,'José Silva')])
 assert len(r)==1 and r[0]['compras']==3 and set(r[0]['ids_agrupados']) >= {'1','2'}
@@ -35,3 +35,13 @@ r=run(clientes,[venda(1,'Maria - 38999999999')]); c=r[0]
 oldid=next(x for x in c['ids_agrupados'] if x.startswith('consumidor-'))
 assert ns['clientes_com_aniversarios'](r,{oldid:'1990-01-01'})[0]['data_nascimento']=='1990-01-01'
 print('OK: nomes diferentes, cadastros duplicados, +55, venda repetida, corte 01/09/2025, contatos distintos, sem contato e aniversários antigos')
+
+cad = [dict(id='10', nome='Farley Silva', celular='38999999999'),
+       dict(id='20', nome='FARLEY  SILVA', telefone='38988888888'),
+       dict(id='30', nome='Farley da Silva')]
+vs = [venda(1,cid='10'), venda(2,cid='20'), venda(3,'Farley Silva'),
+      venda(4,'Fárley Silva - 38977777777'), venda(4,'Fárley Silva - 38977777777')]
+for ordem in (vs, list(reversed(vs))):
+ perfis = {c['id']: c for c in run(cad,ordem)}
+ assert len(perfis)==2 and perfis['10']['compras']==4 and perfis['10']['total_gasto']==400
+ assert '20' in perfis['10']['ids_agrupados'] and perfis['30']['compras']==0

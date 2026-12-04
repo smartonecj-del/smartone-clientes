@@ -322,16 +322,16 @@ class ConsumidorTests(unittest.TestCase):
         self.assertEqual(base[0]["id"], "1")
         self.assertEqual(base[0]["compras"], 2)
 
-    def test_telefone_compartilhado_e_homonimos_nao_misturam(self):
+    def test_telefone_compartilhado_e_nome_repetido_unificam(self):
         base = self.consolidar([], [self.venda(), self.venda(id="11", nome_cliente="Bia Teste - 11987654321"),
                                   self.venda(id="12", nome_cliente="Ana Teste - 21987654321")])
-        self.assertEqual(len(base), 3)
-        self.assertTrue(all(c["compras"] == 1 for c in base))
+        self.assertEqual(len(base), 1)
+        self.assertEqual(base[0]["compras"], 3)
 
-    def test_cadastros_ambiguos_nao_recebem_venda(self):
+    def test_cadastros_de_mesmo_nome_e_telefone_somam_venda_uma_vez(self):
         base = self.consolidar([{"id": n, "nome": "Ana Teste", "celular": "11987654321"} for n in (1, 2)],
                               [self.venda()])
-        self.assertEqual([c["compras"] for c in base], [0, 0, 1])
+        self.assertEqual([c["compras"] for c in base], [1])
 
     def test_sem_identificacao_ou_cancelada_nao_cria_perfil(self):
         for campos in ({"nome_cliente": "Consumidor final"}, {"nome_cliente": "Ana - 123"},
