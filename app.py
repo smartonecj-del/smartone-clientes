@@ -450,6 +450,17 @@ def consumidor_da_venda(venda):
     return {"nome": nome, "celular": telefone}
 
 
+def nome_para_vinculo(valor):
+    texto = unicodedata.normalize("NFKD", str(valor or "").casefold())
+    nome = " ".join("".join(c for c in texto if not unicodedata.combining(c)).split())
+    genericos = {"consumidor", "consumidor final", "cliente", "cliente final", "balcao",
+                 "cliente balcao", "consumidor balcao", "venda balcao", "sem nome",
+                 "nao identificado", "cliente nao identificado", "diversos", "avulso"}
+    if nome in genericos or not any(c.isalpha() for c in nome) or any(c.isdigit() for c in nome):
+        return ""
+    return nome
+
+
 def gerar_base_clientes():
 
     clientes = listar_todos("clientes")
@@ -505,6 +516,16 @@ def gerar_base_clientes():
     # PROCESSAR VENDAS
     # -----------------------------------------------------
 
+    nomes_com_contato = defaultdict(set)
+    nomes_cadastrados = defaultdict(set)
+    for cid, cadastro in clientes_por_id.items():
+        nome = nome_para_vinculo(cadastro.get("nome"))
+        if nome:
+            nomes_cadastrados[nome].add(raiz(cid))
+            if telefone_normalizado(cadastro.get("celular")) or telefone_normalizado(cadastro.get("telefone")):
+                nomes_com_contato[nome].add(raiz(cid))
+
+    pendentes = []
     vendas_vistas = set()
     for venda in vendas:
         venda_id = venda.get("id")
@@ -542,10 +563,52 @@ def gerar_base_clientes():
             grupo = consolidados.get(cliente_id, consumidores_avulsos.get(cliente_id))
             if id_antigo not in grupo["ids_agrupados"]:
                 grupo["ids_agrupados"].append(id_antigo)
-        elif cliente_id in clientes_por_id:
-            cliente_id = raiz(cliente_id)
+            nome = nome_para_vinculo(consumidor["nome"])
+            if nome:
+                nomes_com_contato[nome].add(cliente_id)
         else:
-            # Sem contato nem cadastro reconhecido: não atribuir a outra pessoa.
+            cliente_id = raiz(cliente_id) if cliente_id in clientes_por_id else None
+        pendentes.append((venda, data_venda, cliente_id))
+
+    # Um cadastro sem telefone pode ser uma segunda ficha da mesma pessoa.
+    redirecionados = {}
+    for cid, cadastro in list(consolidados.items()):
+        nome = nome_para_vinculo(cadastro.get("nome"))
+        candidatos = nomes_com_contato.get(nome, set())
+        if len(candidatos) == 1 and cid not in candidatos and len(nomes_cadastrados[nome] - candidatos) == 1:
+            destino = next(iter(candidatos))
+            grupo = consolidados.get(destino) or consumidores_avulsos[destino]
+            grupo["ids_agrupados"].extend(cadastro["ids_agrupados"])
+            redirecionados[cid] = destino
+            del consolidados[cid]
+
+    for posicao, (venda, data_venda, cliente_id) in enumerate(pendentes):
+        cliente_id = redirecionados.get(cliente_id, cliente_id)
+        nome_venda = str(venda.get("nome_cliente") or "").strip()
+        nome = nome_para_vinculo(nome_venda)
+        if nome and (cliente_id is None or not nome_para_vinculo(
+                (consolidados.get(cliente_id) or consumidores_avulsos.get(cliente_id, {})).get("nome"))):
+            candidatos = nomes_com_contato.get(nome, set()) | {
+                redirecionados.get(cid, cid) for cid in nomes_cadastrados.get(nome, ())
+            }
+            if len(candidatos) == 1:
+                cliente_id = next(iter(candidatos))
+                grupo = consolidados.get(cliente_id) or consumidores_avulsos[cliente_id]
+                alias = "nome-" + sha256(nome.encode("utf-8")).hexdigest()
+                if alias not in grupo["ids_agrupados"]:
+                    grupo["ids_agrupados"].append(alias)
+            else:
+                # Homônimos com contatos diferentes: manter a venda sem atribuição a esses contatos.
+                chave = nome
+                if candidatos:
+                    referencia = venda.get("id") or f"{data_venda}-{posicao}"
+                    chave = f"{nome}|venda|{referencia}"
+                cliente_id = "nome-" + sha256(chave.encode("utf-8")).hexdigest()
+                consumidores_avulsos.setdefault(cliente_id, {
+                    "nome": nome_venda, "id": cliente_id, "celular": "",
+                    "origem": "Identificado pelo nome na venda", "ids_agrupados": []
+                })
+        if cliente_id is None:
             continue
 
         registro = historico[cliente_id]
