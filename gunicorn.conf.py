@@ -6,6 +6,18 @@ timeout = 120
 
 
 def post_worker_init(worker):
+    from threading import Thread
+    from app import cache_clientes
+    from base_cache import BaseCarregando
+
+    try:
+        cache_clientes.obter()
+    except BaseCarregando:
+        pass
+    Thread(target=preparar_parceiros, args=(worker,), daemon=True).start()
+
+
+def preparar_parceiros(worker):
     from parceiros import conexao, preparar
     import psycopg
 

@@ -1,5 +1,8 @@
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
+from threading import Lock
 import json
 import re
 import unicodedata
@@ -402,9 +405,15 @@ def listar_vendas():
     """Consulta explicitamente os três tipos documentados pelo GestãoClick."""
     vendas = []
     ids_vistos = set()
-    for loja_id in listar_lojas():
-        for tipo in ("produto", "servico", "vendas_balcao"):
-            for venda in listar_todos("vendas", {"tipo": tipo, "loja_id": loja_id}):
+    filtros = [
+        {"tipo": tipo, "loja_id": loja_id}
+        for loja_id in listar_lojas()
+        for tipo in ("produto", "servico", "vendas_balcao")
+    ]
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        consultas = [executor.submit(listar_todos, "vendas", filtro) for filtro in filtros]
+        for consulta in consultas:
+            for venda in consulta.result():
                 venda_id = venda.get("id")
                 if venda_id not in (None, ""):
                     venda_id = str(venda_id)
@@ -1317,7 +1326,10 @@ function agendarBusca() {
 
 def sincronizar_clientes():
     try:
-        return gerar_base_clientes()
+        inicio = monotonic()
+        base = gerar_base_clientes()
+        app.logger.warning("Base de clientes pronta em %.1f segundos.", monotonic() - inicio)
+        return base
     except Exception:
         app.logger.exception("Falha na sincronização completa das lojas")
         raise
@@ -1546,7 +1558,22 @@ def validar_token_aniversario(token):
     return usuario == app.config["SMARTONE_ADMIN_USER"]
 
 
+_lock_aniversarios = Lock()
+_cache_aniversarios = None
+_validade_aniversarios = 0.0
+
+
 def carregar_aniversarios_locais():
+    global _cache_aniversarios, _validade_aniversarios
+    with _lock_aniversarios:
+        if _cache_aniversarios is None or monotonic() >= _validade_aniversarios:
+            _cache_aniversarios = consultar_aniversarios_locais()
+            _, aviso = _cache_aniversarios
+            _validade_aniversarios = monotonic() + (15 if aviso else 60)
+        return _cache_aniversarios
+
+
+def consultar_aniversarios_locais():
     if not banco_aniversarios_configurado():
         return {}, "Banco de dados não configurado. O cadastro de aniversários está desativado."
     try:
@@ -1738,6 +1765,9 @@ def gravar_aniversario():
         if not any(str(cliente.get("id")) == cliente_id for cliente in clientes):
             return jsonify({"erro": "Cliente não encontrado."}), 404
         salvar_aniversario(cliente_id, nascimento)
+        global _cache_aniversarios
+        with _lock_aniversarios:
+            _cache_aniversarios = None
     except BaseCarregando:
         return jsonify({"erro": "Aguarde a sincronização e tente novamente."}), 503
     except Exception:
