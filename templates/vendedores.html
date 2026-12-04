@@ -1,0 +1,34 @@
+{% extends "agenda_base.html" %}
+{% block titulo %}Vendedores %{% endblock %}
+{% block subtitulo %}Vendedores % · Comissões sobre telas e celulares{% endblock %}
+{% block rodape %}Cada vendedor cadastra suas vendas manualmente.{% endblock %}
+{% block conteudo %}
+{% if erro %}<p class="aviso erro" role="alert">{{ erro }}</p>
+{% elif request.args.get('salvo') == '1' %}<p class="aviso sucesso" role="status">Venda cadastrada.</p>{% endif %}
+<section class="card">
+<h2>Cadastrar venda</h2>
+<form method="post">
+<input type="hidden" name="csrf_token" value="{{ token }}">
+<div class="barra">
+<label>Vendedor<input name="vendedor" maxlength="100" value="{{ request.form.vendedor }}" required></label>
+<label>Unidade<select name="unidade" required><option value="">Selecione</option>{% for u in ['Matriz','Filial'] %}<option {% if request.form.unidade == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+<label>Nº da OS ou venda<input name="referencia" maxlength="64" value="{{ request.form.referencia }}" required></label>
+<label>Data da venda<input type="date" name="dia" value="{{ request.form.get('dia', hoje.isoformat()) }}" max="{{ hoje }}" required></label>
+<label>Tipo de venda<select name="modalidade" required><option value="">Selecione</option>
+{% for k, dados in modalidades.items() %}<option value="{{ k }}" {% if request.form.modalidade == k %}selected{% endif %}>{{ dados[0] }} · {{ '1,5%' if k == '1' else '2%' }}</option>{% endfor %}
+</select></label>
+<label>Tela instalada ou modelo do celular<input name="tela" maxlength="120" placeholder="Ex.: iPhone 11 · LCD" value="{{ request.form.tela }}" required></label>
+<label>Valor do serviço ou do celular (R$)<input name="preco" inputmode="decimal" placeholder="250,00" value="{{ request.form.preco }}" required></label>
+<button>Cadastrar venda</button>
+</div></form></section>
+<section class="card"><div class="topo"><h2>Comissões por vendedor</h2>
+<form class="barra" method="get"><label>Mês<input type="month" name="mes" value="{{ mes }}" required></label><button>Consultar</button></form></div>
+{% if vendas %}
+<div style="overflow-x:auto"><table><thead><tr><th>Vendedor</th><th>Vendas</th><th>Total vendido</th><th>Comissão</th></tr></thead><tbody>
+{% for nome, itens in vendas|groupby('vendedor') %}<tr><td>{{ nome }}</td><td>{{ itens|length }}</td><td>{{ reais(itens|sum(attribute='preco')) }}</td><td>{{ reais(itens|sum(attribute='comissao')) }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="card"><h2>Vendas cadastradas</h2><div style="overflow-x:auto"><table><thead><tr><th>Data</th><th>Unidade</th><th>OS ou venda</th><th>Vendedor</th><th>Tela ou celular</th><th>Tipo de venda</th><th>Valor</th><th>Comissão</th></tr></thead><tbody>
+{% for v in vendas %}<tr><td>{{ v.dia.strftime('%d/%m/%Y') }}</td><td>{{ v.unidade }}</td><td>{{ v.referencia }}</td><td>{{ v.vendedor }}</td><td>{{ v.tela or '—' }}</td><td>{{ modalidades[v.tipo][0] }}</td><td>{{ reais(v.preco) }}</td><td>{{ reais(v.comissao) }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% elif not erro %}<p>Nenhuma venda cadastrada neste mês.</p>{% endif %}</section>
+{% endblock %}
