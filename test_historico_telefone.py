@@ -45,3 +45,17 @@ for ordem in (vs, list(reversed(vs))):
  perfis = {c['id']: c for c in run(cad,ordem)}
  assert len(perfis)==2 and perfis['10']['compras']==4 and perfis['10']['total_gasto']==400
  assert '20' in perfis['10']['ids_agrupados'] and perfis['30']['compras']==0
+
+# Mesmo nome em duas unidades: cada venda sem contato segue sua loja.
+def local(i, nome, loja):
+ return dict(venda(i, nome), loja_id=loja, nome_loja={'1':'Matriz','2':'Filial'}[loja])
+linhas=[local(1,'Farley Silva','1'),local(2,'Farley Silva','2'),
+        local(3,'Farley Silva - 38999999999','1'),local(4,'Farley Silva - 38988888888','2')]
+for ordem in (linhas,linhas[::-1]):
+ perfis=run([],ordem)
+ assert len(perfis)==2 and all(c['compras']==2 and c['total_gasto']==200 for c in perfis)
+ assert {tuple(c['lojas']) for c in perfis}=={('Matriz',),('Filial',)}
+assert len(run([],linhas[:2]))==2
+mesmo=[linhas[0],linhas[1],linhas[2],local(5,'Farley Silva - 38999999999','2')]
+perfis=run([],mesmo)
+assert len(perfis)==1 and perfis[0]['compras']==4

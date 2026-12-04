@@ -150,6 +150,8 @@ def listar_todos(endpoint, filtros=None):
                 if identificador in ids_vistos:
                     continue
                 ids_vistos.add(identificador)
+            if endpoint == "vendas" and filtros and filtros.get("loja_id") and not item.get("loja_id"):
+                item = {**item, "loja_id": filtros["loja_id"]}
             registros.append(item)
 
         proxima = None
@@ -529,6 +531,8 @@ def gerar_base_clientes():
             if telefone_normalizado(cadastro.get("celular")) or telefone_normalizado(cadastro.get("telefone")):
                 nomes_com_contato[nome].add(raiz(cid))
 
+    unidades_por_cliente = defaultdict(set)
+    unidades_por_nome = defaultdict(set)
     pendentes = []
     vendas_vistas = set()
     for venda in vendas:
@@ -572,7 +576,15 @@ def gerar_base_clientes():
                 nomes_com_contato[nome].add(cliente_id)
         else:
             cliente_id = raiz(cliente_id) if cliente_id in clientes_por_id else None
-        pendentes.append((venda, data_venda, cliente_id))
+        unidade = str(venda.get("loja_id") or venda.get("nome_loja") or "").strip().casefold()
+        nome_informado = consumidor["nome"] if consumidor else venda.get("nome_cliente")
+        nome = nome_para_vinculo(nome_informado)
+        if unidade:
+            if cliente_id is not None:
+                unidades_por_cliente[cliente_id].add(unidade)
+            if nome:
+                unidades_por_nome[nome].add(unidade)
+        pendentes.append((venda, data_venda, cliente_id, unidade))
 
     grupos = {**consolidados, **consumidores_avulsos}
     for cid in grupos:
@@ -582,14 +594,28 @@ def gerar_base_clientes():
         grupo = grupos[cid]
         return (cid not in consolidados, not (grupo.get("celular") or grupo.get("telefone")), cid)
 
-    por_nome = {}
-    for nome in nomes_cadastrados.keys() | nomes_com_contato.keys():
+    candidatos_por_nome = {}
+    for nome in sorted(nomes_cadastrados.keys() | nomes_com_contato.keys()):
         candidatos = nomes_cadastrados[nome] | nomes_com_contato[nome]
+        candidatos_por_nome[nome] = candidatos
         raizes = {raiz(cid) for cid in candidatos}
-        destino = min(raizes, key=prioridade)
+        unidades = unidades_por_nome[nome]
         for cid in raizes:
-            pais[cid] = destino
-        por_nome[nome] = destino
+            unidades.update(unidades_por_cliente[cid])
+        # Em lojas diferentes o nome sozinho não une perfis. Telefone ou ID
+        # já identificados nas duas unidades continuam no mesmo histórico.
+        particoes = defaultdict(list)
+        for cid in raizes:
+            locais = unidades_por_cliente[cid]
+            if len(unidades) <= 1:
+                particoes[""].append(cid)
+            elif len(locais) == 1:
+                particoes[next(iter(locais))].append(cid)
+        for membros in particoes.values():
+            destino = min(membros, key=prioridade)
+            for cid in membros:
+                pais[cid] = destino
+                unidades_por_cliente[destino].update(unidades_por_cliente[cid])
 
     for cid, cadastro in grupos.items():
         destino = raiz(cid)
@@ -603,22 +629,36 @@ def gerar_base_clientes():
         consolidados.pop(cid, None)
         consumidores_avulsos.pop(cid, None)
 
-    for nome, cid in por_nome.items():
-        grupo = grupos[raiz(cid)]
-        grupo["ids_agrupados"].append("nome-" + sha256(nome.encode("utf-8")).hexdigest())
+    por_nome_loja = defaultdict(set)
+    for nome, candidatos in candidatos_por_nome.items():
+        destinos = {raiz(cid) for cid in candidatos}
+        for cid in destinos:
+            for unidade in unidades_por_cliente[cid]:
+                por_nome_loja[nome, unidade].add(cid)
+        if len(destinos) == 1 and len(unidades_por_nome[nome]) <= 1:
+            cid = next(iter(destinos))
+            por_nome_loja[nome, ""].add(cid)
+            grupos[cid]["ids_agrupados"].append("nome-" + sha256(nome.encode("utf-8")).hexdigest())
+    for (nome, unidade), destinos in por_nome_loja.items():
+        if unidade and len(destinos) == 1:
+            chave = json.dumps([nome, unidade], ensure_ascii=False)
+            alias = "nome-" + sha256(chave.encode("utf-8")).hexdigest()
+            grupos[next(iter(destinos))]["ids_agrupados"].append(alias)
     for grupo in grupos.values():
         grupo["ids_agrupados"] = list(dict.fromkeys(grupo["ids_agrupados"]))
 
-    for venda, data_venda, cliente_id in pendentes:
+    for venda, data_venda, cliente_id, unidade in pendentes:
         if cliente_id is not None:
             cliente_id = raiz(cliente_id)
         nome_venda = str(venda.get("nome_cliente") or "").strip()
         nome = nome_para_vinculo(nome_venda)
         if nome and (cliente_id is None or not nome_para_vinculo(grupos[cliente_id].get("nome"))):
-            if nome in por_nome:
-                cliente_id = raiz(por_nome[nome])
+            candidatos = por_nome_loja[nome, unidade] or por_nome_loja[nome, ""]
+            if len(candidatos) == 1:
+                cliente_id = next(iter(candidatos))
             else:
-                cliente_id = "nome-" + sha256(nome.encode("utf-8")).hexdigest()
+                chave = json.dumps([nome, unidade], ensure_ascii=False) if unidade else nome
+                cliente_id = "nome-" + sha256(chave.encode("utf-8")).hexdigest()
                 consumidores_avulsos.setdefault(cliente_id, {
                     "nome": nome_venda, "id": cliente_id, "celular": "",
                     "origem": "Identificado pelo nome na venda", "ids_agrupados": []
@@ -648,7 +688,7 @@ def gerar_base_clientes():
 
         # loja
 
-        loja = venda.get("nome_loja")
+        loja = venda.get("nome_loja") or (f"Loja {unidade}" if unidade else "")
 
         if loja:
             registro["lojas"].append(loja)
@@ -1276,7 +1316,7 @@ Status
 <td>
 
 <strong>
-{{ cliente.nome }}
+{{ cliente.nome }}{% if cliente.lojas %}<small style="display:block">{{ cliente.lojas | join(" · ") }}</small>{% endif %}
 </strong>
 
 {% if cliente.vip %}
