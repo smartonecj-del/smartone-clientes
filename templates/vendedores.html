@@ -1,10 +1,11 @@
 {% extends "agenda_base.html" %}
 {% block titulo %}Vendedores %{% endblock %}
 {% block subtitulo %}Vendedores % · Comissões sobre telas e celulares{% endblock %}
-{% block rodape %}Cada vendedor cadastra suas vendas manualmente.{% endblock %}
+{% block rodape %}Área exclusiva de Gleison.{% endblock %}
 {% block conteudo %}
 {% if erro %}<p class="aviso erro" role="alert">{{ erro }}</p>
-{% elif request.args.get('salvo') == '1' %}<p class="aviso sucesso" role="status">Venda cadastrada.</p>{% endif %}
+{% elif request.args.get('salvo') == '1' %}<p class="aviso sucesso" role="status">Venda cadastrada em aberto.</p>
+{% elif request.args.get('confirmado') %}<p class="aviso sucesso" role="status">Seleção processada. Consulte as comissões confirmadas abaixo.</p>{% endif %}
 <section class="card">
 <h2>Cadastrar venda</h2>
 <form method="post">
@@ -21,14 +22,21 @@
 <label>Valor do serviço ou do celular (R$)<input name="preco" inputmode="decimal" placeholder="250,00" value="{{ request.form.preco }}" required></label>
 <button>Cadastrar venda</button>
 </div></form></section>
-<section class="card"><div class="topo"><h2>Comissões por vendedor</h2>
+<section class="card"><div class="topo"><h2>Fechamento mensal</h2>
 <form class="barra" method="get"><label>Mês<input type="month" name="mes" value="{{ mes }}" required></label><button>Consultar</button></form></div>
-{% if vendas %}
+{% set confirmadas = vendas|default([])|selectattr('confirmada_em')|list %}
+{% if confirmadas %}
+<h3>Comissões confirmadas por vendedor</h3>
 <div style="overflow-x:auto"><table><thead><tr><th>Vendedor</th><th>Vendas</th><th>Total vendido</th><th>Comissão</th></tr></thead><tbody>
-{% for nome, itens in vendas|groupby('vendedor') %}<tr><td>{{ nome }}</td><td>{{ itens|length }}</td><td>{{ reais(itens|sum(attribute='preco')) }}</td><td>{{ reais(itens|sum(attribute='comissao')) }}</td></tr>{% endfor %}
-</tbody></table></div></section>
-<section class="card"><h2>Vendas cadastradas</h2><div style="overflow-x:auto"><table><thead><tr><th>Data</th><th>Unidade</th><th>OS ou venda</th><th>Vendedor</th><th>Tela ou celular</th><th>Tipo de venda</th><th>Valor</th><th>Comissão</th></tr></thead><tbody>
-{% for v in vendas %}<tr><td>{{ v.dia.strftime('%d/%m/%Y') }}</td><td>{{ v.unidade }}</td><td>{{ v.referencia }}</td><td>{{ v.vendedor }}</td><td>{{ v.tela or '—' }}</td><td>{{ modalidades[v.tipo][0] }}</td><td>{{ reais(v.preco) }}</td><td>{{ reais(v.comissao) }}</td></tr>{% endfor %}
+{% for nome, itens in confirmadas|groupby('vendedor') %}<tr><td>{{ nome }}</td><td>{{ itens|length }}</td><td>{{ reais(itens|sum(attribute='preco')) }}</td><td>{{ reais(itens|sum(attribute='comissao')) }}</td></tr>{% endfor %}
 </tbody></table></div>
-{% elif not erro %}<p>Nenhuma venda cadastrada neste mês.</p>{% endif %}</section>
+{% else %}<p>Nenhuma comissão confirmada neste mês.</p>{% endif %}</section>
+{% if vendas %}
+<section class="card"><h2>Conferir vendas do mês</h2>
+<form method="post" action="{{ url_for('vendedores', mes=mes) }}">
+<input type="hidden" name="csrf_token" value="{{ token }}"><input type="hidden" name="acao" value="confirmar"><div style="overflow-x:auto"><table><thead><tr><th>Situação</th><th>Data</th><th>Unidade</th><th>OS ou venda</th><th>Vendedor</th><th>Tela ou celular</th><th>Tipo de venda</th><th>Valor</th><th>Comissão</th></tr></thead><tbody>
+{% for v in vendas %}<tr><td>{% if v.confirmada_em %}Confirmada{% else %}<label><input type="checkbox" name="venda" value="{{ v.unidade }}|{{ v.referencia }}">Em aberto</label>{% endif %}</td><td>{{ v.dia.strftime('%d/%m/%Y') }}</td><td>{{ v.unidade }}</td><td>{{ v.referencia }}</td><td>{{ v.vendedor }}</td><td>{{ v.tela or '—' }}</td><td>{{ modalidades[v.tipo][0] }}</td><td>{{ reais(v.preco) }}</td><td>{{ reais(v.comissao) if v.confirmada_em else '—' }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if vendas|rejectattr('confirmada_em')|list %}<button>Confirmar selecionadas e gerar comissões</button>{% endif %}
+</form></section>{% endif %}
 {% endblock %}

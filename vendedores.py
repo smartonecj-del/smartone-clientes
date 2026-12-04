@@ -1,5 +1,5 @@
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -43,7 +43,23 @@ def registrar_vendedores(app, token, validar):
                 cur.execute("ALTER TABLE smartone_telas_vendedores ADD COLUMN IF NOT EXISTS tela VARCHAR(120)")
                 cur.execute("""ALTER TABLE smartone_telas_vendedores
                     ADD COLUMN IF NOT EXISTS modalidade TEXT,
+                    ADD COLUMN IF NOT EXISTS confirmada_em TIMESTAMPTZ,
+                    ALTER COLUMN comissao DROP NOT NULL,
                     ALTER COLUMN anos DROP NOT NULL""")
+                if request.method == "POST" and form.get("acao") == "confirmar":
+                    selecionadas = form.getlist("venda")
+                    if not selecionadas:
+                        abort(400, "Selecione pelo menos uma venda.")
+                    for item in selecionadas:
+                        unidade, separador, ref = item.partition("|")
+                        if not separador or unidade not in ("Matriz", "Filial") or not ref:
+                            abort(400)
+                        cur.execute("""UPDATE smartone_telas_vendedores SET confirmada_em = NOW(),
+                            comissao = ROUND(preco * CASE COALESCE(modalidade, anos::text)
+                                WHEN '1' THEN 0.015 ELSE 0.020 END, 2)
+                            WHERE unidade=%s AND referencia=%s AND dia >= %s AND dia < %s
+                              AND confirmada_em IS NULL""", (unidade, ref, mes, fim))
+                    return redirect(url_for("vendedores", mes=mes.strftime("%Y-%m"), confirmado=1), 303)
                 if request.method == "POST":
                     vendedor = " ".join(form.get("vendedor", "").split())
                     ref = form.get("referencia", "").strip().upper()
@@ -56,11 +72,10 @@ def registrar_vendedores(app, token, validar):
                             or not 1 <= len(tela) <= 120 or unidade not in ("Matriz", "Filial") or modalidade not in MODALIDADES
                             or preco <= 0 or dia.year < 1900 or dia > hoje):
                         raise ValueError
-                    comissao = (preco * MODALIDADES[modalidade][1]).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
                     anos = int(modalidade) if modalidade in ("1", "2") else None
                     cur.execute("""INSERT INTO smartone_telas_vendedores
                         (unidade,referencia,vendedor,dia,anos,preco,comissao,tela,modalidade)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (unidade, ref, vendedor, dia, anos, preco, comissao, tela, modalidade))
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (unidade, ref, vendedor, dia, anos, preco, None, tela, modalidade))
                     return redirect(url_for("vendedores", mes=dia.strftime("%Y-%m"), salvo=1), 303)
                 cur.execute("""SELECT *, COALESCE(modalidade, anos::text) AS tipo FROM smartone_telas_vendedores WHERE dia >= %s AND dia < %s
                     ORDER BY dia DESC, unidade, referencia""", (mes, fim))

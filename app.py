@@ -25,13 +25,21 @@ app.config["SMARTONE_ADMIN_USER"] = os.getenv("SMARTONE_ADMIN_USER", "admin")
 app.config["SMARTONE_ADMIN_PASSWORD"] = os.getenv("SMARTONE_ADMIN_PASSWORD", "")
 
 
+app.config["SMARTONE_OWNER_PASSWORD"] = os.getenv("SMARTONE_OWNER_PASSWORD", "")
+
+
+def credenciais_da_rota():
+    if request.endpoint == "vendedores":
+        return "gleison", app.config["SMARTONE_OWNER_PASSWORD"], "Smart One Comissoes"
+    return app.config["SMARTONE_ADMIN_USER"], app.config["SMARTONE_ADMIN_PASSWORD"], "Smart One Clientes"
+
+
 @app.before_request
 def exigir_autenticacao():
     # Apenas verificações sem dados continuam públicas.
     if request.path == "/health":
         return None
-    senha = app.config["SMARTONE_ADMIN_PASSWORD"]
-    usuario = app.config["SMARTONE_ADMIN_USER"]
+    usuario, senha, realm = credenciais_da_rota()
     if not usuario or len(senha) < 20:
         return jsonify({"erro": "Acesso restrito. Autenticação ainda não configurada."}), 503
     credencial = request.authorization
@@ -41,7 +49,7 @@ def exigir_autenticacao():
         return None
     resposta = jsonify({"erro": "Autenticação necessária."})
     resposta.status_code = 401
-    resposta.headers["WWW-Authenticate"] = 'Basic realm="Smart One Clientes", charset="UTF-8"'
+    resposta.headers["WWW-Authenticate"] = f'Basic realm="{realm}", charset="UTF-8"'
     return resposta
 
 
@@ -1658,7 +1666,7 @@ def dashboard():
 # =========================================================
 
 def token_aniversario():
-    senha = app.config["SMARTONE_ADMIN_PASSWORD"]
+    _, senha, _ = credenciais_da_rota()
     return URLSafeTimedSerializer(senha, salt="smartone-aniversarios-form-v1").dumps(
         request.authorization.username if request.authorization else ""
     )
@@ -1669,11 +1677,11 @@ def validar_token_aniversario(token):
         return False
     try:
         usuario = URLSafeTimedSerializer(
-            app.config["SMARTONE_ADMIN_PASSWORD"], salt="smartone-aniversarios-form-v1"
+            credenciais_da_rota()[1], salt="smartone-aniversarios-form-v1"
         ).loads(token, max_age=3600)
     except (BadSignature, SignatureExpired):
         return False
-    return usuario == app.config["SMARTONE_ADMIN_USER"]
+    return usuario == credenciais_da_rota()[0]
 
 
 _lock_aniversarios = Lock()
