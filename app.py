@@ -1,5 +1,6 @@
 
 import os
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 from threading import Lock
@@ -15,7 +16,7 @@ from datetime import date, datetime, timedelta
 from collections import defaultdict
 
 import requests
-from flask import Flask, render_template_string, jsonify, request, url_for, redirect
+from flask import g, make_response, Flask, render_template_string, jsonify, request, url_for, redirect
 from base_cache import BaseCache, BaseCarregando
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from aniversarios_store import configurado as banco_aniversarios_configurado, listar_aniversarios, salvar_aniversario
@@ -32,16 +33,87 @@ def credenciais_da_rota():
     if request.endpoint == "vendedores":
         return "gleison", app.config["SMARTONE_OWNER_PASSWORD"], "Smart One Comissoes"
     credencial = request.authorization
-    if credencial and credencial.username == "gleison" and len(app.config["SMARTONE_OWNER_PASSWORD"]) >= 20:
+    usuario = getattr(g, "usuario_painel", None) or (credencial.username if credencial else "")
+    if usuario == "gleison" and len(app.config["SMARTONE_OWNER_PASSWORD"]) >= 20:
         return "gleison", app.config["SMARTONE_OWNER_PASSWORD"], "Smart One Clientes"
     return app.config["SMARTONE_ADMIN_USER"], app.config["SMARTONE_ADMIN_PASSWORD"], "Smart One Clientes"
+
+
+COOKIE_ACESSO = "__Host-smartone-acesso"
+COOKIE_FORM = "__Host-smartone-entrada"
+DURACAO_ACESSO = 8 * 3600
+
+
+def contas_painel():
+    return [("gleison", app.config["SMARTONE_OWNER_PASSWORD"]),
+            (app.config["SMARTONE_ADMIN_USER"], app.config["SMARTONE_ADMIN_PASSWORD"])]
+
+
+def assinatura_acesso(senha):
+    return URLSafeTimedSerializer(senha, salt="smartone-login-web-v1")
+
+
+@app.route("/entrar", methods=["GET", "POST"])
+def entrar():
+    erro = ""
+    status = 200
+    area_privada = request.args.get("area") == "vendedores"
+    if request.method == "POST":
+        recebido = request.form.get("formulario", "")
+        esperado = request.cookies.get(COOKIE_FORM, "")
+        if not esperado or not compare_digest(esperado.encode(), recebido.encode()):
+            erro, status = "A página de entrada expirou. Tente novamente.", 400
+        else:
+            usuario = request.form.get("usuario", "").strip()
+            senha = request.form.get("senha", "")
+            for conta, segredo in contas_painel():
+                if (conta and len(segredo) >= 20 and usuario == conta
+                        and compare_digest(senha.encode(), segredo.encode())):
+                    if area_privada and conta != "gleison":
+                        erro, status = "Esta área exige a conta do proprietário.", 403
+                        break
+                    resposta = redirect("/vendedores" if area_privada else "/", 303)
+                    resposta.set_cookie(COOKIE_ACESSO, assinatura_acesso(segredo).dumps(conta),
+                                        secure=True, httponly=True, samesite="Lax", path="/")
+                    resposta.delete_cookie(COOKIE_FORM, secure=True, httponly=True)
+                    return resposta
+            else:
+                erro, status = "Usuário ou senha incorretos. Confira os dados e tente novamente.", 401
+    formulario = secrets.token_urlsafe(32)
+    resposta = make_response(render_template_string("""<!doctype html><html lang="pt-BR"><head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Entrar · Smart One Clientes</title><style>
+    *{box-sizing:border-box}body{background:#f1f5fa;color:#162c46;font:16px system-ui;margin:0}
+    main{background:white;max-width:390px;margin:10vh auto;padding:32px;border-radius:14px}
+    h1{font-size:24px}label{display:block;margin:18px 0}input,button{display:block;width:100%;
+    font:inherit;padding:10px;border:1px solid #8092a4;border-radius:6px}button{background:#1355a0;color:white}
+    </style></head><body><main><h1>{{ 'Vendedores %' if privada else 'Smart One Clientes' }}</h1>
+    {% if erro %}<p role="alert">{{ erro }}</p>{% endif %}
+    <form method="post"><input type="hidden" name="formulario" value="{{ formulario }}">
+    <label>Usuário<input name="usuario" autocomplete="username" autocapitalize="none" required></label>
+    <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+    <button>Entrar</button></form></main></body></html>""", erro=erro, privada=area_privada, formulario=formulario), status)
+    resposta.set_cookie(COOKIE_FORM, formulario, max_age=900, secure=True, httponly=True, samesite="Strict")
+    return resposta
 
 
 @app.before_request
 def exigir_autenticacao():
     # Apenas verificações sem dados continuam públicas.
-    if request.path == "/health":
+    if request.path == "/health" or request.endpoint == "entrar":
         return None
+    bilhete = request.cookies.get(COOKIE_ACESSO)
+    if bilhete:
+        for conta, segredo in contas_painel():
+            if not conta or len(segredo) < 20 or (request.endpoint == "vendedores" and conta != "gleison"):
+                continue
+            try:
+                identidade = assinatura_acesso(segredo).loads(bilhete, max_age=DURACAO_ACESSO)
+            except BadSignature:
+                continue
+            if identidade == conta:
+                g.usuario_painel = conta
+                return None
     usuario, senha, realm = credenciais_da_rota()
     if not usuario or len(senha) < 20:
         return jsonify({"erro": "Acesso restrito. Autenticação ainda não configurada."}), 503
@@ -49,7 +121,10 @@ def exigir_autenticacao():
     if (credencial is not None and credencial.type == "basic"
             and compare_digest((credencial.username or "").encode(), usuario.encode())
             and compare_digest((credencial.password or "").encode(), senha.encode())):
+        g.usuario_painel = usuario
         return None
+    if request.method == "GET" and "text/html" in request.headers.get("Accept", "") and request.path in ("/", "/vendedores"):
+        return redirect("/entrar?area=vendedores" if request.endpoint == "vendedores" else "/entrar")
     resposta = jsonify({"erro": "Autenticação necessária."})
     resposta.status_code = 401
     resposta.headers["WWW-Authenticate"] = f'Basic realm="{realm}", charset="UTF-8"'
@@ -1672,7 +1747,7 @@ def dashboard():
 def token_aniversario():
     _, senha, _ = credenciais_da_rota()
     return URLSafeTimedSerializer(senha, salt="smartone-aniversarios-form-v1").dumps(
-        request.authorization.username if request.authorization else ""
+        getattr(g, "usuario_painel", None) or (request.authorization.username if request.authorization else "")
     )
 
 
