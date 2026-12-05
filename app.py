@@ -31,6 +31,9 @@ app.config["SMARTONE_OWNER_PASSWORD"] = os.getenv("SMARTONE_OWNER_PASSWORD", "")
 def credenciais_da_rota():
     if request.endpoint == "vendedores":
         return "gleison", app.config["SMARTONE_OWNER_PASSWORD"], "Smart One Comissoes"
+    credencial = request.authorization
+    if credencial and credencial.username == "gleison" and len(app.config["SMARTONE_OWNER_PASSWORD"]) >= 20:
+        return "gleison", app.config["SMARTONE_OWNER_PASSWORD"], "Smart One Clientes"
     return app.config["SMARTONE_ADMIN_USER"], app.config["SMARTONE_ADMIN_PASSWORD"], "Smart One Clientes"
 
 
@@ -1479,7 +1482,8 @@ def pagina_carregamento(erro=False):
     main{background:white;padding:40px;border-radius:20px;max-width:520px;margin:24px;box-shadow:0 15px 50px #183b6414}
     p{line-height:1.6}small{color:#62748a}a{color:#155acf}</style></head>
     <body><main><small>SMART ONE CLIENTES</small><h1>{{ titulo }}</h1><p>{{ mensagem }}</p>
-    <p>Esta página será atualizada automaticamente.</p><a href="/">Verificar agora</a></main></body></html>""",
+    <nav aria-label="Abas disponíveis"><a href="/parceiros">Parceiros</a> · <a href="/vendedores">Vendedores %</a></nav>
+    <p>A lista de clientes aparecerá aqui quando a sincronização terminar.</p><a href="{{ request.full_path }}">Verificar agora</a></main></body></html>""",
     titulo=titulo, mensagem=mensagem, intervalo=30 if erro else 5), 500 if erro else 202
 
 

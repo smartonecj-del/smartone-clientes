@@ -17,6 +17,14 @@ class AcessoTests(unittest.TestCase):
         valor = base64.b64encode(("admin:" + senha).encode()).decode()
         return {"Authorization": "Basic " + valor}
 
+    def test_proprietario_acessa_painel_e_comissoes_continuam_privadas(self):
+        senha = "senha-do-proprietario-ficticia"
+        credencial = base64.b64encode(("gleison:" + senha).encode()).decode()
+        with patch.dict(modulo.app.config, {"SMARTONE_OWNER_PASSWORD": senha}):
+            self.assertEqual(self.client.get("/rotas", headers={"Authorization": "Basic " + credencial}).status_code, 200)
+            self.assertEqual(self.client.get("/vendedores", headers=self.cabecalho()).status_code, 401)
+            self.assertEqual(self.client.get("/rotas", headers=self.cabecalho()).status_code, 200)
+
     def test_anonimo_nao_consulta_erp_nem_acessa_base(self):
         with patch.object(modulo, "consultar_api") as api, patch.object(modulo, "carregar_clientes") as base:
             for rota in ("/", "/teste-gestaoclick", "/teste-vendas", "/debug-clientes",
