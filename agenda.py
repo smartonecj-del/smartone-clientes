@@ -53,16 +53,16 @@ def registrar_agenda(app, carregar_clientes):
     def serializer():
         return URLSafeTimedSerializer(current_app.config['SMARTONE_ADMIN_PASSWORD'], salt='agenda-form-v1')
 
-    def token(identificador, versao):
+    def token(identificador, versao, original):
         return serializer().dumps({'id': identificador, 'versao': versao,
-                                   'user': current_app.config['SMARTONE_ADMIN_USER']})
+                                   'original': original, 'user': current_app.config['SMARTONE_ADMIN_USER']})
 
-    def contexto_form(dados=None, erro=None, codigo=200):
+    def contexto_form(dados=None, erro=None, codigo=200, original=None, conflitos=None):
         dados = dados or {}
         identificador = str(dados.get('id') or uuid4())
         versao = int(dados.get('versao') or 0)
         return render_template('agenda_form.html', dados=dados, estados=STATUS,
-                               csrf=token(identificador, versao), erro=erro,
+                               csrf=token(identificador, versao, original), erro=erro, conflitos=conflitos,
                                editando=versao > 0, configurado=configurado()), codigo
 
     @bp.get('/agenda')
@@ -118,7 +118,7 @@ def registrar_agenda(app, carregar_clientes):
             return 'Não foi possível acessar o serviço. Tente novamente.', 503
         if not dados:
             return 'Serviço não encontrado.', 404
-        return contexto_form(dados)
+        return contexto_form(dados, original=dados)
 
     @bp.post('/agenda/salvar')
     def salvar():
@@ -132,12 +132,18 @@ def registrar_agenda(app, carregar_clientes):
         dados = dict(request.form, id=identificador, versao=versao)
         try:
             validado = validar(request.form)
-            store.salvar(identificador, validado, versao)
+            if versao:
+                validado = store.editar(identificador, validado, versao, assinatura.get('original'), validar)
+            else:
+                store.salvar(identificador, validado, versao)
+        except store.Revisao as revisao:
+            return contexto_form(revisao.proposta, revisao.mensagem, 200,
+                                 original=revisao.atual, conflitos=revisao.campos)
         except ValueError as e:
-            return contexto_form(dados, str(e), 400)
+            return contexto_form(dados, str(e), 400, original=assinatura.get('original'))
         except Exception:
             current_app.logger.exception('Falha ao salvar agenda')
-            return contexto_form(dados, 'Não foi possível salvar. Seus dados continuam no formulário. Tente novamente.', 503)
+            return contexto_form(dados, 'Não foi possível salvar. Seus dados continuam no formulário. Tente novamente.', 503, original=assinatura.get('original'))
         return redirect(url_for('agenda.index', data=validado['inicio'][:10], salvo=1), code=303)
 
     @bp.get('/agenda/clientes')
