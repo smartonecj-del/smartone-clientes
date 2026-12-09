@@ -14,10 +14,24 @@ STATUS = ('Agendado', 'Recebido', 'Em diagnóstico', 'Aguardando aprovação',
 TZ = ZoneInfo('America/Sao_Paulo')
 
 
+def formatar_preco(valor):
+    valor = valor.strip()
+    if not valor:
+        return ''
+    if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]{1,2})?', valor):
+        valor = valor.replace('.', '')
+    partes = re.fullmatch(r'([0-9]{1,12})(?:[.,]([0-9]{1,2}))?', valor)
+    if not partes:
+        raise ValueError('Informe um preço válido em reais, por exemplo 150,00.')
+    reais = f'{int(partes[1]):,}'.replace(',', '.')
+    centavos = (partes[2] or '').ljust(2, '0')
+    return f'{reais},{centavos}'
+
+
 def validar(form):
     limites = {'nome': 150, 'telefone': 25, 'aparelho': 150, 'servico': 200,
                'responsavel': 100, 'os': 60, 'observacoes': 2000, 'cliente_id': 200}
-    dados = {}
+    dados = {'preco': formatar_preco(form.get('preco', ''))}
     for campo, limite in limites.items():
         valor = str(form.get(campo, '')).strip()
         if len(valor) > limite:
