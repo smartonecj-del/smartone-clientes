@@ -71,7 +71,7 @@ class AgendaTests(unittest.TestCase):
         with patch.object(agenda.store, 'obter', return_value=row):
             r = self.c.get('/agenda/' + identificador + '/editar', headers=self.auth)
         csrf = re.search(r'name="csrf" value="([^"]+)"', r.text).group(1)
-        with patch.object(agenda.store, 'salvar', side_effect=ValueError('Este serviço foi alterado em outra tela.')) as salvar:
+        with patch.object(agenda.store, 'editar', side_effect=ValueError('Este serviço foi alterado em outra tela.')) as salvar:
             r = self.c.post('/agenda/salvar', data=dict(self.dados, csrf=csrf, versao=9), headers=self.auth)
             self.assertEqual(r.status_code, 400)
             self.assertEqual(salvar.call_args.args[2], 4)
