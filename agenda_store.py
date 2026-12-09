@@ -56,3 +56,46 @@ def salvar(identificador, dados, versao):
                 WHERE id=%s AND versao=%s''', (*valores, identificador, versao))
             if result.rowcount != 1:
                 raise ValueError('Este serviço foi alterado em outra tela. Reabra a edição antes de salvar.')
+
+
+class Revisao(Exception):
+    def __init__(self, atual, proposta, campos, mensagem):
+        super().__init__(mensagem)
+        self.atual = atual
+        self.proposta = dict(proposta, id=atual['id'], versao=atual['versao'])
+        self.campos = campos
+        self.mensagem = mensagem
+
+
+def editar(identificador, proposta, versao, original, validar):
+    with conexao() as conn:
+        preparar(conn)
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute('SELECT * FROM smartone_agenda WHERE id = %s FOR UPDATE', (identificador,))
+            atual = apresentar(cur.fetchone())
+        if atual is None:
+            raise ValueError('Este serviço já não está na agenda.')
+        dados = proposta.copy()
+        if versao != atual['versao']:
+            conflitos = {}
+            # Nome, telefone e vínculo cadastral identificam o mesmo cliente.
+            grupos = [('nome', 'telefone', 'cliente_id')]
+            grupos.extend((campo,) for campo in proposta if campo not in grupos[0])
+            for grupo in grupos:
+                if all(proposta[c] == atual.get(c, '') for c in grupo):
+                    continue
+                if original and all(proposta[c] == original.get(c, '') for c in grupo):
+                    dados.update({c: atual.get(c, '') for c in grupo})
+                elif not original or any(atual.get(c, '') != original.get(c, '') for c in grupo):
+                    conflitos.update({c: atual.get(c, '') for c in grupo if c != 'cliente_id'})
+            if conflitos:
+                raise Revisao(atual, dados, conflitos, 'Confira os campos alterados em outra tela. Ajuste o formulário e salve para confirmar.')
+            try:
+                dados = validar(dados)
+            except ValueError as erro:
+                raise Revisao(atual, dados, {}, str(erro)) from erro
+        if any(atual.get(c, '') != v for c, v in dados.items()):
+            conn.execute('''UPDATE smartone_agenda SET dados=%s, inicio=%s, entrega=%s,
+                status=%s, versao=versao+1, atualizado_em=NOW() WHERE id=%s''',
+                (Jsonb(dados), dados['inicio'], dados['entrega'], dados['status'], identificador))
+        return dados
