@@ -1,7 +1,7 @@
 """Agenda persistente no PostgreSQL, separada dos aniversários e do ERP."""
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from aniversarios_store import conexao
+from parceiros import conexao
 
 
 def preparar(conn):
