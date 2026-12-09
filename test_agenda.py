@@ -17,6 +17,13 @@ class AgendaTests(unittest.TestCase):
         self.auth = {'Authorization': 'Basic ' + base64.b64encode(b'admin:senha-ficticia-longa-para-teste').decode()}
         self.dados = dict(nome='Cliente Teste', telefone='(38) 99999-9999', aparelho='Samsung A54', servico='Troca de tela', responsavel='Dalvan', os='123', inicio='2026-10-15T09:00', entrega='2026-10-15T15:00', status='Agendado', observacoes='<script>alert(1)</script>', cliente_id='1')
 
+    def test_preco_opcional_e_formatacao(self):
+        for entrada, esperado in [('', ''), ('0', '0,00'), ('95.5', '95,50'), ('1234,56', '1.234,56'), ('1.234,56', '1.234,56')]:
+            self.assertEqual(agenda.validar(dict(self.dados, preco=entrada))['preco'], esperado)
+        for entrada in ['-1', '1,234', 'abc']:
+            with self.assertRaises(ValueError):
+                agenda.validar(dict(self.dados, preco=entrada))
+
     def token(self):
         r = self.c.get('/agenda/novo', headers=self.auth)
         self.assertEqual(r.status_code, 200)
