@@ -64,22 +64,25 @@ def entrar():
         if not esperado or not compare_digest(esperado.encode(), recebido.encode()):
             erro, status = "A página de entrada expirou. Tente novamente.", 400
         else:
-            usuario = request.form.get("usuario", "").strip()
+            usuario = "gleison" if area_privada else request.form.get("usuario", "").strip()
             senha = request.form.get("senha", "")
-            for conta, segredo in contas_painel():
+            if area_privada:
+                senha = senha.strip()
+            contas = [("gleison", app.config["SMARTONE_OWNER_PASSWORD"])] if area_privada else contas_painel()
+            for conta, segredo in contas:
                 if (conta and len(segredo) >= 20 and usuario == conta
                         and compare_digest(senha.encode(), segredo.encode())):
-                    if area_privada and conta != "gleison":
-                        erro, status = "Esta área exige a conta do proprietário.", 403
-                        break
                     resposta = redirect("/vendedores" if area_privada else "/", 303)
                     resposta.set_cookie(COOKIE_ACESSO, assinatura_acesso(segredo).dumps(conta),
                                         secure=True, httponly=True, samesite="Lax", path="/")
                     resposta.delete_cookie(COOKIE_FORM, secure=True, httponly=True)
                     return resposta
             else:
-                erro, status = "Usuário ou senha incorretos. Confira os dados e tente novamente.", 401
-    formulario = secrets.token_urlsafe(32)
+                erro = ("Senha do proprietário incorreta. Confira se o navegador preencheu a senha da equipe."
+                        if area_privada else "Usuário ou senha incorretos. Confira os dados e tente novamente.")
+                status = 401
+    # Abrir outra aba deve preservar os formulários de entrada já abertos.
+    formulario = request.cookies.get(COOKIE_FORM) or secrets.token_urlsafe(32)
     resposta = make_response(render_template_string("""<!doctype html><html lang="pt-BR"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Entrar · Smart One Clientes</title><style>
@@ -90,10 +93,12 @@ def entrar():
     </style></head><body><main><h1>{{ 'Vendedores %' if privada else 'Smart One Clientes' }}</h1>
     {% if erro %}<p role="alert">{{ erro }}</p>{% endif %}
     <form method="post"><input type="hidden" name="formulario" value="{{ formulario }}">
-    <label>Usuário<input name="usuario" autocomplete="username" autocapitalize="none" required></label>
-    <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+    {% if privada %}<p>Acesso exclusivo do proprietário</p>
+    {% else %}<label>Usuário<input name="usuario" autocomplete="username" autocapitalize="none" required></label>{% endif %}
+    <label>{{ 'Senha do proprietário' if privada else 'Senha' }}<input id="senha" name="senha" type="password" autocomplete="current-password" required></label>
+    {% if privada %}<label><input type="checkbox" style="display:inline;width:auto" onchange="document.getElementById('senha').type=this.checked?'text':'password'"> Mostrar senha</label>{% endif %}
     <button>Entrar</button></form></main></body></html>""", erro=erro, privada=area_privada, formulario=formulario), status)
-    resposta.set_cookie(COOKIE_FORM, formulario, max_age=900, secure=True, httponly=True, samesite="Strict")
+    resposta.set_cookie(COOKIE_FORM, formulario, max_age=3600, secure=True, httponly=True, samesite="Lax")
     return resposta
 
 
