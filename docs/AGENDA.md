@@ -8,7 +8,8 @@ Nova aba `/agenda` no Smart One Clientes. Usa `DATABASE_URL` existente com tabel
 - Horários de Brasília. Autenticação administrativa existente, formulário assinado, validação no servidor, versão para evitar sobrescrever edições simultâneas e identificador para impedir duplicação por reenvio.
 - WhatsApp abre mensagem para revisão e envio manual. Não envia automaticamente.
 - Cancelamento pelo status Cancelado. Não há exclusão definitiva pela interface.
-- Consulta limitada aos primeiros 500 registros com aviso; busca/status se aplicam ao lote. Usar períodos menores em bases grandes.
+- A busca consulta todas as datas. O filtro de status é aplicado antes da paginação de 500 serviços. Sem texto de busca, a lista usa o dia, a semana ou as entregas atrasadas selecionadas.
+- A visualização de hoje e a data padrão de um novo agendamento acompanham a virada do dia no horário de Brasília. O atendente pode escolher outra data para consultar ou agendar um serviço.
 
 ## Validação
 

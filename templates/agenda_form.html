@@ -1,11 +1,70 @@
 {% extends 'agenda_base.html' %}{% block conteudo %}<section class="card"><h2>{{ 'Editar serviço' if editando else 'Agendar serviço' }}</h2><p class="muted">Busque um cliente cadastrado ou preencha os dados manualmente. Campos com * são obrigatórios.</p>
 {% if erro %}<p class="aviso erro" role="alert">{{ erro }}</p>{% endif %}{% if conflitos %}<ul>{% set titulos={'nome':'Cliente','telefone':'WhatsApp','aparelho':'Aparelho','servico':'Serviço','responsavel':'Responsável','os':'O.S.','inicio':'Agendamento','entrega':'Previsão de entrega','status':'Status','preco':'Preço do serviço','observacoes':'Observações'} %}{% for campo,valor in conflitos.items() %}<li>{{ titulos.get(campo,campo) }} · valor salvo na outra tela: <strong>{{ valor or '(vazio)' }}</strong></li>{% endfor %}</ul>{% endif %}{% if not configurado %}<p class="aviso erro">O banco de dados persistente não está configurado. O salvamento está desativado.</p>{% endif %}
+{% if virada_ms is not none %}<p id="erro-atualizar-formulario" class="aviso erro" role="alert" hidden>Não foi possível atualizar o formulário. Seus dados foram preservados. Tente salvar novamente.</p>{% endif %}
 <label>Buscar cliente cadastrado<input id="buscar-cliente" type="search" placeholder="Digite o nome ou telefone" autocomplete="off"></label><div id="resultado" class="resultados" aria-live="polite"></div><hr style="border:0;border-top:1px solid #eaecf0;margin:24px 0">
-<form method="post" action="{{ url_for('agenda.salvar') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" id="cliente_id" name="cliente_id" value="{{ dados.get('cliente_id','') }}"><div class="grade">
+<form method="post" action="{{ url_for('agenda.salvar') }}"{% if virada_ms is not none %} data-virada-ms="{{ virada_ms }}" data-validade-ms="{{ validade_ms }}"{% endif %}><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" id="cliente_id" name="cliente_id" value="{{ dados.get('cliente_id','') }}"><div class="grade">
 {% for campo,titulo,limite in [('nome','Cliente *',150),('telefone','WhatsApp com DDD *',25),('aparelho','Marca e modelo do aparelho *',150),('servico','Serviço *',200),('responsavel','Responsável *',100),('os','Número da O.S. (opcional)',60)] %}<label>{{ titulo }}<input id="{{ campo }}" name="{{ campo }}" value="{{ dados.get(campo,'') }}" maxlength="{{ limite }}" {% if campo!='os' %}required{% endif %}></label>{% endfor %}
 <label>Preço do serviço (R$)<input type="text" name="preco" inputmode="decimal" maxlength="20" placeholder="0,00" value="{{ dados.get('preco','') }}"></label>
 <label>Agendamento *<input type="datetime-local" name="inicio" value="{{ dados.get('inicio','') }}" required></label><label>Previsão de entrega *<input type="datetime-local" name="entrega" value="{{ dados.get('entrega','') }}" required></label><label>Status *<select name="status" required>{% for e in estados %}<option {% if dados.get('status')==e %}selected{% endif %}>{{ e }}</option>{% endfor %}</select></label><label class="largo">Observações<textarea name="observacoes" rows="4" maxlength="2000">{{ dados.get('observacoes','') }}</textarea></label></div><p class="barra"><button {% if not configurado %}disabled{% endif %}>Salvar serviço</button><a href="/agenda">Voltar à agenda</a></p></form></section>
 <script>
+{% if virada_ms is not none %}
+const formulario = document.querySelector('form[data-virada-ms]');
+const inicio = formulario.elements.inicio;
+let virada, renovarAntesDeSalvar, renovacao;
+let inicioManual = false, enviado = false, aguardandoEnvio = false;
+function marcarPrazos(origem) {
+  virada = Date.now() + Number(origem.dataset.viradaMs);
+  renovarAntesDeSalvar = Date.now() + Number(origem.dataset.validadeMs) - 60000;
+}
+marcarPrazos(formulario);
+inicio.addEventListener('input', () => { inicioManual = true; });
+
+async function renovarPadroes() {
+  const resposta = await fetch({{ url_for('agenda.novo')|tojson }}, {cache: 'no-store'});
+  if (!resposta.ok) throw new Error();
+  const pagina = new DOMParser().parseFromString(await resposta.text(), 'text/html');
+  const novo = pagina.querySelector('form[data-virada-ms]');
+  if (!novo) throw new Error();
+  const novoInicio = novo.elements.inicio.value;
+  if (!inicioManual && inicio.value === inicio.defaultValue &&
+      inicio.value.slice(0, 10) !== novoInicio.slice(0, 10)) {
+    inicio.defaultValue = novoInicio;
+    inicio.value = novoInicio;
+  }
+  // Só o primeiro envio pode obter um novo identificador. Reenvios usam o mesmo.
+  formulario.elements.csrf.value = novo.elements.csrf.value;
+  marcarPrazos(novo);
+}
+function atualizarSeNecessario(paraSalvar) {
+  if (enviado) return null;
+  if (!renovacao && (Date.now() >= virada || (paraSalvar && Date.now() >= renovarAntesDeSalvar))) {
+    renovacao = renovarPadroes().finally(() => { renovacao = null; });
+  }
+  return renovacao;
+}
+function aoRetomar() {
+  if (!document.hidden) atualizarSeNecessario(false)?.catch(() => {});
+}
+setInterval(aoRetomar, 30000);
+document.addEventListener('visibilitychange', aoRetomar);
+window.addEventListener('pageshow', aoRetomar);
+window.addEventListener('focus', aoRetomar);
+formulario.addEventListener('submit', async (evento) => {
+  const atualizacao = atualizarSeNecessario(true);
+  if (!atualizacao) { enviado = true; return; }
+  evento.preventDefault();
+  if (aguardandoEnvio) return;
+  aguardandoEnvio = true;
+  try {
+    await atualizacao;
+    formulario.requestSubmit();
+  } catch {
+    document.getElementById('erro-atualizar-formulario').hidden = false;
+  } finally {
+    aguardandoEnvio = false;
+  }
+});
+{% endif %}
 const busca=document.getElementById('buscar-cliente'), resultado=document.getElementById('resultado');let timer,controller;
 busca.addEventListener('input',()=>{clearTimeout(timer);if(controller)controller.abort();resultado.replaceChildren();const q=busca.value.trim();if(q.length<2)return;timer=setTimeout(async()=>{controller=new AbortController();try{const resp=await fetch('/agenda/clientes?q='+encodeURIComponent(q),{signal:controller.signal});const dados=await resp.json();if(busca.value.trim()!==q)return;resultado.replaceChildren();if(!resp.ok){resultado.textContent=dados.erro;return;}if(!dados.length){resultado.textContent='Nenhum cliente encontrado. Preencha os dados abaixo.';return;}dados.forEach(c=>{const b=document.createElement('button');b.type='button';b.textContent=c.nome+' · '+c.telefone;b.onclick=()=>{document.getElementById('nome').value=c.nome;document.getElementById('telefone').value=c.telefone;document.getElementById('cliente_id').value=c.id;resultado.replaceChildren();busca.value='';};resultado.appendChild(b);});}catch(e){if(e.name!=='AbortError')resultado.textContent='Não foi possível buscar. Preencha os dados manualmente.';}},350);});
 for(const campo of ['nome','telefone'])document.getElementById(campo).addEventListener('input',()=>{document.getElementById('cliente_id').value='';});

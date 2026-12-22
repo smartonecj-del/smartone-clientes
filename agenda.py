@@ -12,6 +12,7 @@ import agenda_store as store
 STATUS = ('Agendado', 'Recebido', 'Em diagnóstico', 'Aguardando aprovação',
           'Aguardando peça', 'Em execução', 'Pronto', 'Entregue', 'Cancelado')
 TZ = ZoneInfo('America/Sao_Paulo')
+VALIDADE_FORMULARIO = 7200
 
 
 def formatar_preco(valor):
@@ -71,13 +72,14 @@ def registrar_agenda(app, carregar_clientes):
         return serializer().dumps({'id': identificador, 'versao': versao,
                                    'original': original, 'user': current_app.config['SMARTONE_ADMIN_USER']})
 
-    def contexto_form(dados=None, erro=None, codigo=200, original=None, conflitos=None):
+    def contexto_form(dados=None, erro=None, codigo=200, original=None, conflitos=None, virada_ms=None):
         dados = dados or {}
         identificador = str(dados.get('id') or uuid4())
         versao = int(dados.get('versao') or 0)
         return render_template('agenda_form.html', dados=dados, estados=STATUS,
                                csrf=token(identificador, versao, original), erro=erro, conflitos=conflitos,
-                               editando=versao > 0, configurado=configurado()), codigo
+                               editando=versao > 0, configurado=configurado(),
+                               virada_ms=virada_ms, validade_ms=VALIDADE_FORMULARIO * 1000), codigo
 
     @bp.get('/agenda')
     def index():
@@ -90,16 +92,32 @@ def registrar_agenda(app, carregar_clientes):
             dia = agora.date()
         visao = request.args.get('visao', 'dia')
         visao = visao if visao in ('dia', 'semana', 'atrasados') else 'dia'
+        busca = request.args.get('busca', '').strip()[:100]
+        status = request.args.get('status', '')
+        pagina = max(1, request.args.get('pagina', 1, type=int))
+        salvo = request.args.get('salvo') == '1'
+        data_fixa = dia.isoformat() if dia != agora.date() else None
+        filtros = dict(data=data_fixa, visao=visao, busca=busca or None, status=status or None)
+        if salvo and data_fixa and request.args.get('dia_salvo') != agora.date().isoformat():
+            # A confirmação mostra a data do serviço só no dia em que ele foi salvo.
+            return redirect(url_for('agenda.index', visao=visao, busca=busca or None, status=status or None))
+        if 'data' in request.args and not data_fixa:
+            # O endereço de hoje acompanha a virada do dia, inclusive após filtrar.
+            return redirect(url_for('agenda.index', **filtros, pagina=pagina if pagina > 1 else None,
+                                    salvo=1 if salvo else None))
         inicio = dia - timedelta(days=dia.weekday()) if visao == 'semana' else dia
         fim = inicio + timedelta(days=7 if visao == 'semana' else 1)
         rows, total, atrasados, erro = [], 0, 0, None
         try:
-            rows, total, atrasados = store.consultar(datetime.combine(inicio, time()), datetime.combine(fim, time()), agora, visao == 'atrasados')
+            rows, total, atrasados = store.consultar(
+                datetime.combine(inicio, time()), datetime.combine(fim, time()), agora,
+                visao == 'atrasados', busca=busca, status=status, pagina=pagina)
         except Exception:
             current_app.logger.exception('Falha ao consultar agenda')
             erro = 'Não foi possível acessar a agenda. Verifique o banco de dados e tente novamente.'
-        busca = request.args.get('busca', '').strip()[:100]
-        status = request.args.get('status', '')
+        paginas = max(1, (total + store.TAMANHO_PAGINA - 1) // store.TAMANHO_PAGINA)
+        if not erro and pagina > paginas:
+            return redirect(url_for('agenda.index', **filtros, pagina=paginas if paginas > 1 else None))
         for row in rows:
             row['atrasado'] = row['status'] not in ('Entregue', 'Cancelado') and datetime.fromisoformat(row['entrega']) < agora
             row['inicio_label'] = datetime.fromisoformat(row['inicio']).strftime('%d/%m/%Y às %H:%M')
@@ -111,17 +129,20 @@ def registrar_agenda(app, carregar_clientes):
             else:
                 mensagem = f"Olá, {row['nome']}! Aqui é da Smart One. Estamos entrando em contato sobre o serviço de {row['servico']} do seu {row['aparelho']}."
             row['whatsapp'] = 'https://wa.me/55' + row['telefone'] + '?' + urlencode({'text': mensagem})
-        rows = [r for r in rows if (not status or r['status'] == status) and
-                (not busca or busca.casefold() in ' '.join(str(r.get(k, '')) for k in ('nome','telefone','aparelho','servico','os','responsavel')).casefold())]
         return render_template('agenda.html', registros=rows, total=total, atrasados=atrasados,
                                erro=erro, dia=dia.isoformat(), visao=visao, busca=busca, status=status,
+                               filtros=filtros, pagina=pagina, paginas=paginas,
                                estados=STATUS, inicio=inicio.strftime('%d/%m'), ultimo=(fim-timedelta(days=1)).strftime('%d/%m'),
                                anterior=(inicio-timedelta(days=7 if visao=='semana' else 1)).isoformat(),
-                               proximo=fim.isoformat(), hoje=agora.date().isoformat(), salvo=request.args.get('salvo')=='1'), 503 if erro else 200
+                               proximo=fim.isoformat(), salvo=salvo), 503 if erro else 200
 
     @bp.get('/agenda/novo')
     def novo():
-        return contexto_form({'inicio': datetime.now(TZ).strftime('%Y-%m-%dT%H:%M'), 'status': 'Agendado'})
+        agora = datetime.now(TZ)
+        amanha = datetime.combine(agora.date() + timedelta(days=1), time(), TZ)
+        virada_ms = int((amanha.timestamp() - agora.timestamp()) * 1000)
+        return contexto_form({'inicio': agora.strftime('%Y-%m-%dT%H:%M'), 'status': 'Agendado'},
+                             virada_ms=virada_ms)
 
     @bp.get('/agenda/<uuid:identificador>/editar')
     def editar(identificador):
@@ -137,7 +158,7 @@ def registrar_agenda(app, carregar_clientes):
     @bp.post('/agenda/salvar')
     def salvar():
         try:
-            assinatura = serializer().loads(request.form.get('csrf', ''), max_age=7200)
+            assinatura = serializer().loads(request.form.get('csrf', ''), max_age=VALIDADE_FORMULARIO)
             if assinatura['user'] != current_app.config['SMARTONE_ADMIN_USER']:
                 raise ValueError()
             identificador, versao = str(UUID(assinatura['id'])), int(assinatura['versao'])
@@ -158,7 +179,11 @@ def registrar_agenda(app, carregar_clientes):
         except Exception:
             current_app.logger.exception('Falha ao salvar agenda')
             return contexto_form(dados, 'Não foi possível salvar. Seus dados continuam no formulário. Tente novamente.', 503, original=assinatura.get('original'))
-        return redirect(url_for('agenda.index', data=validado['inicio'][:10], salvo=1), code=303)
+        dia_servico = validado['inicio'][:10]
+        hoje = datetime.now(TZ).date().isoformat()
+        data_fixa = dia_servico if dia_servico != hoje else None
+        return redirect(url_for('agenda.index', data=data_fixa, dia_salvo=hoje if data_fixa else None,
+                                salvo=1), code=303)
 
     @bp.get('/agenda/clientes')
     def clientes():

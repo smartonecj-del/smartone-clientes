@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
 import app as modulo
 import agenda
 
@@ -71,6 +72,46 @@ class AgendaTests(unittest.TestCase):
             self.assertEqual(consultar.call_args.args[:2], (datetime(2026, 10, 12), datetime(2026, 10, 19)))
             self.assertNotIn('<img src=x', r.text)
             self.assertIn('wa.me/55', r.text)
+
+    def test_busca_paginada_mantem_cliente_e_status(self):
+        with patch.object(agenda.store, 'consultar', return_value=([], 501, 0)) as consultar:
+            r = self.c.get('/agenda?data=2020-01-01&visao=semana&busca=Ana&status=Entregue&pagina=2',
+                           headers=self.auth)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(consultar.call_args.kwargs, dict(busca='Ana', status='Entregue', pagina=2))
+        self.assertIn('Resultados em todas as datas', r.text)
+        self.assertIn('Página 2 de 2', r.text)
+        self.assertNotIn('Semana de ', r.text)
+
+    def test_hoje_acompanha_virada_e_data_escolhida_pode_ser_consultada(self):
+        with patch.object(agenda, 'datetime', wraps=datetime) as relogio, \
+                patch.object(agenda.store, 'consultar', return_value=([], 0, 0)):
+            relogio.now.return_value = datetime(2026, 12, 31, 23, 59, tzinfo=agenda.TZ)
+            hoje = self.c.get('/agenda?data=2026-12-31&status=Pronto', headers=self.auth)
+            self.assertNotIn('data', parse_qs(urlsplit(hoje.location).query))
+            novo = self.c.get('/agenda/novo', headers=self.auth)
+            self.assertIn('name="inicio" value="2026-12-31T23:59"', novo.text)
+            self.assertIn('data-virada-ms="60000"', novo.text)
+            relogio.now.return_value = datetime(2027, 1, 1, 8, tzinfo=agenda.TZ)
+            self.assertIn('value="2027-01-01"', self.c.get(hoje.location, headers=self.auth).text)
+            antigo = self.c.get('/agenda?data=2026-12-31', headers=self.auth)
+            self.assertIn('value="2026-12-31"', antigo.text)
+            self.assertIn('name="inicio" value="2027-01-01T08:00"',
+                          self.c.get('/agenda/novo', headers=self.auth).text)
+
+    def test_salvar_nao_fixa_a_agenda_no_dia_anterior(self):
+        with patch.object(agenda, 'datetime', wraps=datetime) as relogio, \
+                patch.object(agenda.store, 'salvar'), \
+                patch.object(agenda.store, 'consultar', return_value=([], 0, 0)):
+            relogio.now.return_value = datetime(2026, 10, 15, 9, tzinfo=agenda.TZ)
+            mesmo_dia = self.c.post('/agenda/salvar', data=dict(self.dados, csrf=self.token()), headers=self.auth)
+            self.assertNotIn('data', parse_qs(urlsplit(mesmo_dia.location).query))
+            futuro = dict(self.dados, inicio='2026-10-20T10:00', entrega='2026-10-20T18:00', csrf=self.token())
+            outro_dia = self.c.post('/agenda/salvar', data=futuro, headers=self.auth)
+            self.assertIn('value="2026-10-20"', self.c.get(outro_dia.location, headers=self.auth).text)
+            relogio.now.return_value = datetime(2026, 10, 16, 9, tzinfo=agenda.TZ)
+            seguinte = self.c.get(outro_dia.location, headers=self.auth, follow_redirects=True)
+            self.assertIn('value="2026-10-16"', seguinte.text)
 
     def test_edicao_usa_versao_assinada_e_conflito(self):
         identificador = str(uuid4())

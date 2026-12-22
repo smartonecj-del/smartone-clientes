@@ -3,6 +3,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from parceiros import conexao
 
+TAMANHO_PAGINA = 500
+
 
 def preparar(conn):
     # Serializa apenas a criação inicial, evitando corrida entre workers.
@@ -20,17 +22,32 @@ def apresentar(row):
     return dict(row['dados'], id=str(row['id']), versao=row['versao']) if row else None
 
 
-def consultar(inicio, fim, agora, atrasados=False):
+def consultar(inicio, fim, agora, atrasados=False, *, busca='', status='', pagina=1):
+    filtro_atrasados = "status NOT IN ('Entregue', 'Cancelado') AND entrega < %s"
+    if busca:
+        filtro = """strpos(lower(concat_ws(' ', dados->>'nome', dados->>'telefone',
+                    dados->>'aparelho', dados->>'servico', dados->>'os',
+                    dados->>'responsavel')), lower(%s)) > 0"""
+        args = (busca,)
+    elif atrasados:
+        filtro, args = filtro_atrasados, (agora,)
+    else:
+        filtro = '((inicio >= %s AND inicio < %s) OR (entrega >= %s AND entrega < %s))'
+        args = (inicio, fim, inicio, fim)
+    if status:
+        filtro += ' AND status = %s'
+        args += (status,)
+    ordem = 'inicio DESC, id' if busca else 'inicio, id'
     with conexao() as conn:
         preparar(conn)
         with conn.cursor(row_factory=dict_row) as cur:
-            filtro = "status NOT IN ('Entregue', 'Cancelado') AND entrega < %s" if atrasados else '((inicio >= %s AND inicio < %s) OR (entrega >= %s AND entrega < %s))'
-            args = (agora,) if atrasados else (inicio, fim, inicio, fim)
             cur.execute('SELECT count(*) AS total FROM smartone_agenda WHERE ' + filtro, args)
             total = cur.fetchone()['total']
-            cur.execute('SELECT * FROM smartone_agenda WHERE ' + filtro + ' ORDER BY inicio, id LIMIT 500', args)
+            offset = min((pagina - 1) * TAMANHO_PAGINA, total)
+            cur.execute('SELECT * FROM smartone_agenda WHERE ' + filtro +
+                        ' ORDER BY ' + ordem + ' LIMIT %s OFFSET %s', (*args, TAMANHO_PAGINA, offset))
             rows = [apresentar(r) for r in cur.fetchall()]
-            cur.execute("SELECT count(*) AS total FROM smartone_agenda WHERE status NOT IN ('Entregue', 'Cancelado') AND entrega < %s", (agora,))
+            cur.execute('SELECT count(*) AS total FROM smartone_agenda WHERE ' + filtro_atrasados, (agora,))
             return rows, total, cur.fetchone()['total']
 
 
